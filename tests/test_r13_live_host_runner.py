@@ -47,18 +47,20 @@ class R13LiveActionsRunnerTests(unittest.TestCase):
 
     def test_explicit_connector_head_reaches_existing_r12_adapter(self):
         chosen = "0fd259f10c148b3187d023ee31d4afee9cf2df56"
-        calls = []
-        def observed(*, url):
-            calls.append(url)
-            if "/branches/" in url:
-                return {"name": runner.BRANCH, "commit": {"sha": "a" * 40}}
-            raise AssertionError("Mismatched HEAD must not attempt file read")
+        observed = []
+        def guard(request, *, branch_fetch, file_fetch):
+            observed.append(request.copy())
+            return {"status": "READBACK_PENDING", "source_readback_verified": False,
+                    "provider_binding_invoked": False,
+                    "provider_host_verified": False, "plugin_host_verified": False,
+                    "foreign_write_authorized": False, "current_updated": False}
         with patch.dict("os.environ", {"R13_EXPECTED_HEAD": chosen}):
-            with patch.object(runner, "_http_json", side_effect=observed):
+            with patch.object(runner, "verify_with_host", side_effect=guard):
                 result = runner.run_live()
         self.assertEqual("READBACK_PENDING", result["status"])
         self.assertEqual(chosen, result["peer_head"])
-        self.assertEqual(1, len(calls))
+        self.assertEqual(chosen, observed[0]["expected_head"])
+        self.assertEqual(1, len(observed))
         self.assertFalse(result["chatgpt_plugin_host_verified"])
 
     def test_external_branch_drift_fails_closed(self):
