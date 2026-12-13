@@ -61,6 +61,20 @@ def _http_json(url: str) -> dict:
     return parsed
 
 
+def handoff_fingerprint(head: str) -> str:
+    """Deterministic SEND/RECEIVE link; NOT independent host attestation."""
+    if not SHA40.fullmatch(head):
+        raise ValueError("Invalid pinned handoff HEAD.")
+    source = {
+        "schema": "666dev-connector-actions-source/v1",
+        "peer": "666CLIC", "repository": PEER_REPO,
+        "branch": BRANCH, "path": PATH,
+        "expected_head": head, "expected_blob": EXPECTED_BLOB,
+    }
+    encoded = json.dumps(source, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def run_live() -> dict:
     head = expected_head()
     counters = {"branch": 0, "file": 0}
@@ -123,6 +137,7 @@ def run_live() -> dict:
         "peer_branch": BRANCH,
         "peer_head": head,
         "peer_blob": EXPECTED_BLOB,
+        "source_handoff_sha256": handoff_fingerprint(head),
         "adapter_status": result["status"],
         "status": "VERIFIZIERT" if accepted else "READBACK_PENDING",
     }
