@@ -108,17 +108,25 @@ def inspect(request: object, *, fetch=None) -> dict:
     getter = _get_json if fetch is None else fetch
     try:
         first = getter(branch_url)
+        if not isinstance(first, Mapping):
+            return _failed("CONFLICT_QUARANTINE", "Malformed branch provider response.", peer=peer)
         if first.get("name") != branch or not isinstance(first.get("commit"), Mapping):
             return _failed("CONFLICT_QUARANTINE", "Returned branch identity differs.", peer=peer)
         if first["commit"].get("sha") != head:
             return _failed("READBACK_PENDING", "Peer branch HEAD differs from pinned request.", peer=peer)
         found = getter(file_url)
+        if not isinstance(found, Mapping):
+            return _failed("CONFLICT_QUARANTINE", "Malformed file provider response.", peer=peer)
         if found.get("type") != "file" or found.get("path") != path or found.get("sha") != blob:
             return _failed("CONFLICT_QUARANTINE", "File identity or Git blob SHA differs.", peer=peer)
         if (found.get("encoding") != "base64" or type(found.get("size")) is not int
             or not 0 <= found["size"] <= MAX_FILE or not isinstance(found.get("content"), str)):
             return _failed("CONFLICT_QUARANTINE", "Untrusted blob format or size.", peer=peer)
-        raw = base64.b64decode(found["content"], validate=True)
+        # GitHub's Contents REST API line-wraps base64 (LF or CRLF).
+        # Strip only RFC 2045 line breaks, not arbitrary spaces/tabs/junk.
+        # Strict validation below still rejects malformed or forged data.
+        folded = re.sub(r"\r?\n", "", found["content"])
+        raw = base64.b64decode(folded, validate=True)
         if len(raw) != found["size"] or len(raw) > MAX_FILE:
             return _failed("CONFLICT_QUARANTINE", "File size does not match metadata.", peer=peer)
         measured_blob = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") +
@@ -126,6 +134,8 @@ def inspect(request: object, *, fetch=None) -> dict:
         if measured_blob != blob:
             return _failed("CONFLICT_QUARANTINE", "Bytes disagree with Git blob SHA.", peer=peer)
         second = getter(branch_url)
+        if not isinstance(second, Mapping):
+            return _failed("CONFLICT_QUARANTINE", "Malformed final branch provider response.", peer=peer)
         if (second.get("name") != branch or not isinstance(second.get("commit"), Mapping)
                 or second["commit"].get("sha") != head):
             return _failed("READBACK_PENDING", "Branch moved during GitHub peer readback.", peer=peer)

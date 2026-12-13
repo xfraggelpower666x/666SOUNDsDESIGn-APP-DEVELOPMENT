@@ -81,6 +81,54 @@ class CodeForgePeerReadbackR11Tests(unittest.TestCase):
         get, _ = github_fetch(file=fake)
         self.assertEqual("CONFLICT_QUARANTINE", inspect(request(), fetch=get)["status"])
 
+    def test_real_github_lf_wrapped_base64_verifies_same_blob_bytes(self):
+        fake = response()
+        encoded = fake["content"]
+        fake["content"] = "\n".join(encoded[i:i + 24] for i in range(0, len(encoded), 24)) + "\n"
+        get, calls = github_fetch(file=fake)
+        receipt = inspect(request(), fetch=get)
+        self.assertEqual("VERIFIZIERT", receipt["status"])
+        self.assertEqual(3, len(calls))
+        self.assertEqual(BLOB, receipt["git_blob_sha"])
+        self.assertEqual(hashlib.sha256(RAW).hexdigest(), receipt["bytes_sha256"])
+
+    def test_github_crlf_wrapped_base64_verifies(self):
+        fake = response()
+        encoded = fake["content"]
+        fake["content"] = "\r\n".join(encoded[i:i + 20] for i in range(0, len(encoded), 20)) + "\r\n"
+        get, calls = github_fetch(file=fake)
+        result = inspect(request(), fetch=get)
+        self.assertEqual("VERIFIZIERT", result["status"])
+        self.assertEqual(BLOB, result["git_blob_sha"])
+        self.assertEqual(3, len(calls))
+
+    def test_unexpected_base64_whitespace_remains_rejected(self):
+        for junk in (" ", "\t", "\r", "!", "#"):
+            with self.subTest(junk=repr(junk)):
+                fake = response()
+                fake["content"] = fake["content"][:10] + junk + fake["content"][10:]
+                get, calls = github_fetch(file=fake)
+                self.assertEqual("READBACK_PENDING", inspect(request(), fetch=get)["status"])
+                self.assertEqual(2, len(calls))
+
+    def test_malformed_provider_envelopes_fail_closed_without_exception(self):
+        for faulty in (None, [], "untrusted", 42):
+            for position in (1, 2, 3):
+                with self.subTest(position=position, faulty=repr(faulty)):
+                    seen = []
+                    def get(url):
+                        seen.append(url)
+                        if len(seen) == position:
+                            return faulty
+                        if "/branches/" in url:
+                            return {"name": BRANCH, "commit": {"sha": HEAD}}
+                        return response()
+                    result = inspect(request(), fetch=get)
+                    self.assertEqual("CONFLICT_QUARANTINE", result["status"])
+                    self.assertFalse(result["source_readback_verified"])
+                    self.assertFalse(result["write_authorized"])
+                    self.assertEqual(position, len(seen))
+
     def test_malformed_base64_is_pending_not_uncaught(self):
         fake = response()
         fake["content"] = "not--base64!!"

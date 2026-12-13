@@ -31,6 +31,34 @@ class R13LiveActionsRunnerTests(unittest.TestCase):
         self.assertNotIn('method="PATCH"', source)
         self.assertNotIn('method="DELETE"', source)
 
+    def test_source_handoff_fingerprint_is_revision_bound(self):
+        head1 = "0fd259f10c148b3187d023ee31d4afee9cf2df56"
+        head2 = "642a775118b877c0f7621f71c395c1fe1f80791c"
+        self.assertEqual(runner.handoff_fingerprint(head1),
+                         runner.handoff_fingerprint(head1))
+        self.assertNotEqual(runner.handoff_fingerprint(head1),
+                            runner.handoff_fingerprint(head2))
+        with self.assertRaises(ValueError):
+            runner.handoff_fingerprint("not-a-git-sha")
+
+    def test_actions_receipt_carries_handoff_fingerprint_without_host_promotion(self):
+        chosen = "0fd259f10c148b3187d023ee31d4afee9cf2df56"
+        def pending(request, *, branch_fetch, file_fetch):
+            return {"status": "READBACK_PENDING",
+                    "source_readback_verified": False,
+                    "provider_binding_invoked": False,
+                    "provider_host_verified": False,
+                    "plugin_host_verified": False,
+                    "foreign_write_authorized": False, "current_updated": False}
+        with patch.dict("os.environ", {"R13_EXPECTED_HEAD": chosen}):
+            with patch.object(runner, "verify_with_host", side_effect=pending):
+                output = runner.run_live()
+        self.assertEqual(runner.handoff_fingerprint(chosen),
+                         output["source_handoff_sha256"])
+        self.assertEqual("READBACK_PENDING", output["status"])
+        self.assertFalse(output["chatgpt_plugin_host_verified"])
+        self.assertFalse(output["source_verified"])
+
     def test_explicit_connector_head_pin_passes_validation(self):
         head = "0fd259f10c148b3187d023ee31d4afee9cf2df56"
         with patch.dict("os.environ", {"R13_EXPECTED_HEAD": head}):
