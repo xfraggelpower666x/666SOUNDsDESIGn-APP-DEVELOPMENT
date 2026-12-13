@@ -3,6 +3,11 @@ name: 666DEV R13 Live R12 Host Source Acceptance
 # on every source/docs commit and avoids uncontrolled external API retries.
 on:
   workflow_dispatch:
+    inputs:
+      expected_head:
+        description: 'Exact GitHub peer HEAD from authenticated connector readback (40 lowercase hex)'
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -12,6 +17,7 @@ jobs:
     env:
       PYTHONPATH: src
       PYTHONDONTWRITEBYTECODE: "1"
+      R13_EXPECTED_HEAD: ${{ inputs.expected_head }}
     steps:
       - uses: actions/checkout@v4
         with:

@@ -8,6 +8,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import re
 import sys
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -19,7 +21,16 @@ from devhub.intelligence.codeforge_host_binding import verify_with_host
 PEER_REPO = "xfraggelpower666x/666CLICPRO"
 BRANCH = "clic-migration-rev79-staging"
 PATH = "666CLIC_NATIVE_RUNTIME/outbox/666DEV/CLIC-TO-666DEV-R06-20261122-01.json"
-EXPECTED_HEAD = "642a775118b877c0f7621f71c395c1fe1f80791c"
+HISTORICAL_HEAD = "642a775118b877c0f7621f71c395c1fe1f80791c"
+SHA40 = re.compile(r"^[0-9a-f]{40}$")
+
+
+def expected_head() -> str:
+    """Read an explicit pinned head, never infer or silently refresh from branch."""
+    value = os.environ.get("R13_EXPECTED_HEAD", HISTORICAL_HEAD)
+    if not SHA40.fullmatch(value):
+        raise ValueError("Invalid explicit R13 peer HEAD (40 lowercase hex required).")
+    return value
 EXPECTED_BLOB = "f21d5734292ac262c76d136e9c3af642397f2066"
 API = "https://api.github.com/repos/" + PEER_REPO
 MAX_BYTES = 128 * 1024
@@ -51,6 +62,7 @@ def _http_json(url: str) -> dict:
 
 
 def run_live() -> dict:
+    head = expected_head()
     counters = {"branch": 0, "file": 0}
     def branch_fetch(*, url: str) -> dict:
         if url != API + "/branches/" + quote(BRANCH, safe=""):
@@ -64,7 +76,7 @@ def run_live() -> dict:
 
     def file_fetch(*, repository_full_name: str, path: str, ref: str) -> dict:
         if (repository_full_name != PEER_REPO or path != PATH or
-                ref != EXPECTED_HEAD):
+                ref != head):
             raise ValueError("Unapproved file lookup")
         counters["file"] += 1
         payload = _http_json(API + "/contents/" + quote(path, safe="/") +
@@ -80,13 +92,13 @@ def run_live() -> dict:
         return {"result": {"content": raw.decode("utf-8"), "sha": payload["sha"]}}
 
     request = {"peer": "666CLIC", "branch": BRANCH, "path": PATH,
-               "expected_head": EXPECTED_HEAD, "expected_blob": EXPECTED_BLOB}
+               "expected_head": head, "expected_blob": EXPECTED_BLOB}
     result = verify_with_host(
         request, branch_fetch=branch_fetch, file_fetch=file_fetch)
     accepted = (result["status"] == "VERIFIZIERT"
                 and result["source_readback_verified"] is True
                 and result["provider_binding_invoked"] is True
-                and result["source"]["source_commit"] == EXPECTED_HEAD
+                and result["source"]["source_commit"] == head
                 and result["source"]["git_blob_sha"] == EXPECTED_BLOB
                 and counters == {"branch": 2, "file": 1}
                 and result["provider_host_verified"] is False
@@ -109,7 +121,7 @@ def run_live() -> dict:
         "requests": counters,
         "peer_repo": PEER_REPO,
         "peer_branch": BRANCH,
-        "peer_head": EXPECTED_HEAD,
+        "peer_head": head,
         "peer_blob": EXPECTED_BLOB,
         "adapter_status": result["status"],
         "status": "VERIFIZIERT" if accepted else "READBACK_PENDING",
