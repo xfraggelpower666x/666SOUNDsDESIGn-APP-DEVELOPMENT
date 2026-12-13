@@ -31,6 +31,36 @@ class R13LiveActionsRunnerTests(unittest.TestCase):
         self.assertNotIn('method="PATCH"', source)
         self.assertNotIn('method="DELETE"', source)
 
+    def test_explicit_connector_head_pin_passes_validation(self):
+        head = "0fd259f10c148b3187d023ee31d4afee9cf2df56"
+        with patch.dict("os.environ", {"R13_EXPECTED_HEAD": head}):
+            self.assertEqual(head, runner.expected_head())
+
+    def test_invalid_connector_head_is_rejected_before_provider_calls(self):
+        with patch.dict("os.environ", {"R13_EXPECTED_HEAD": "../secret"}):
+            with self.assertRaisesRegex(ValueError, "Invalid explicit R13 peer HEAD"):
+                runner.run_live()
+
+    def test_missing_manual_pin_preserves_historical_test_basis(self):
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(runner.HISTORICAL_HEAD, runner.expected_head())
+
+    def test_explicit_connector_head_reaches_existing_r12_adapter(self):
+        chosen = "0fd259f10c148b3187d023ee31d4afee9cf2df56"
+        calls = []
+        def observed(*, url):
+            calls.append(url)
+            if "/branches/" in url:
+                return {"name": runner.BRANCH, "commit": {"sha": "a" * 40}}
+            raise AssertionError("Mismatched HEAD must not attempt file read")
+        with patch.dict("os.environ", {"R13_EXPECTED_HEAD": chosen}):
+            with patch.object(runner, "_http_json", side_effect=observed):
+                result = runner.run_live()
+        self.assertEqual("READBACK_PENDING", result["status"])
+        self.assertEqual(chosen, result["peer_head"])
+        self.assertEqual(1, len(calls))
+        self.assertFalse(result["chatgpt_plugin_host_verified"])
+
     def test_external_branch_drift_fails_closed(self):
         def get(url):
             if "/branches/" in url:
@@ -45,7 +75,7 @@ class R13LiveActionsRunnerTests(unittest.TestCase):
     def test_forged_file_blob_does_not_qualify_as_live_host(self):
         def get(url):
             if "/branches/" in url:
-                return {"name": runner.BRANCH, "commit": {"sha": runner.EXPECTED_HEAD}}
+                return {"name": runner.BRANCH, "commit": {"sha": runner.expected_head()}}
             if "/contents/" in url:
                 return {
                     "type": "file", "encoding": "base64",
